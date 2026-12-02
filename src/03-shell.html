@@ -1,0 +1,115 @@
+/* ---------- routing + shell ---------- */
+const ROUTES = {
+  login:{ title:'Sign in' }, dashboard:{ title:'Dashboard', admin:true }, sell:{ title:'Sell' }, inventory:{ title:'Inventory' },
+  invoices:{ title:'Invoices' }, returns:{ title:'Returns', perm:'staffReturns' }, customers:{ title:'Customers' }, reports:{ title:'Reports', admin:true },
+  suppliers:{ title:'Suppliers & orders', admin:true }, staff:{ title:'Staff & roles', admin:true }, activity:{ title:'Activity log', admin:true }, 'store-setup':{ title:'Store setup', admin:true }
+};
+const NAV = [
+  { r:'dashboard', label:'Dashboard', icon:'grid', admin:true }, { r:'sell', label:'Sell', icon:'tag' }, { r:'inventory', label:'Inventory', icon:'box' },
+  { r:'invoices', label:'Invoices', icon:'receipt' }, { r:'returns', label:'Returns', icon:'undo', perm:'staffReturns' }, { r:'customers', label:'Customers', icon:'users' },
+  { r:'reports', label:'Reports', icon:'chart', admin:true }, { r:'suppliers', label:'Suppliers & orders', icon:'truck', admin:true }, { r:'staff', label:'Staff & roles', icon:'shield', admin:true },
+  { r:'activity', label:'Activity log', icon:'list', admin:true }, { r:'store-setup', label:'Store setup', icon:'sliders', admin:true }
+];
+const currentRoute = () => { const h = (location.hash || '').replace(/^#/, ''); return ROUTES[h] ? h : (S.session ? 'dashboard' : 'login'); };
+let lastRoute = null;
+const go = r => { if (('#' + r) !== location.hash) location.hash = r; render(); };
+const canSee = n => { if (!S.session) return false; if (n.admin && !isAdmin()) return false; if (n.perm && !isAdmin() && !S.perms[n.perm]) return false; return true; };
+
+function railHTML(active){
+  const u = me(); const low = lowProducts().length;
+  const items = NAV.filter(canSee).map(n => '<li><a href="#' + n.r + '"' + (n.r === active ? ' aria-current="page"' : '') + '>' + ic(n.icon) + '<span>' + esc(n.label) + '</span>' + (n.r === 'inventory' && low ? '<span class="badge badge--warn" title="Low or out of stock">' + low + '</span>' : '') + '</a></li>').join('');
+  const mark = S.settings.logo ? '<img src="' + S.settings.logo + '" alt="">' : esc(initials(S.settings.name));
+  return '<div class="brand"><div class="brand__mark">' + mark + '</div><div class="grow"><div class="brand__name">' + esc(S.settings.name) + '</div><div class="brand__sub">Store system</div></div></div>' +
+    '<ul class="nav">' + items + '</ul>' +
+    '<div class="rail__foot"><div class="user"><div class="user__avatar">' + esc(initials(u.name)) + '</div><div class="grow"><div class="user__name">' + esc(u.name) + '</div><div class="note">' + (u.role === 'admin' ? 'Admin · full access' : 'Staff · sales only') + '</div></div></div>' +
+    '<button class="btn btn--ghost btn--sm" data-act="logout">' + ic('logout') + 'Sign out</button></div>';
+}
+function topbarHTML(route){
+  const u = me(); const t = ROUTES[route] ? ROUTES[route].title : '';
+  return '<button class="btn btn--ghost btn--icon menu-btn" data-act="nav-open" aria-label="Open menu">' + ic('menu') + '</button><h1>' + esc(t) + '</h1><div class="topbar__spacer"></div>' +
+    '<span class="badge hidden-sm" title="Every record on this page is sample data">Sample data</span>' +
+    '<span class="badge ' + (u.role === 'admin' ? 'badge--accent' : '') + '">' + esc(u.role === 'admin' ? 'Admin' : 'Staff') + '</span>' +
+    '<span class="note hidden-sm">' + esc(new Date().toLocaleDateString('en-AU', {weekday:'short', day:'numeric', month:'short'})) + '</span>';
+}
+function render(){
+  const route = currentRoute(); const app = $('#app'); lastRoute = route; const tip = $('#tip'); if (tip) tip.hidden = true;
+  if (route === 'login' || !S.session) { app.dataset.mode = 'login'; $('#view').innerHTML = loginPage(); $('#rail').innerHTML = ''; $('#sheet-rail').innerHTML = ''; $('#topbar').innerHTML = ''; const f = $('#login-email'); if (f && !f.value) f.focus(); return; }
+  const cfg = ROUTES[route]; let html;
+  if ((cfg.admin && !isAdmin()) || (cfg.perm && !isAdmin() && !S.perms[cfg.perm])) html = deniedPage(cfg.title);
+  else html = PAGES[route]();
+  app.dataset.mode = 'app'; $('#rail').innerHTML = railHTML(route); $('#sheet-rail').innerHTML = railHTML(route); $('#topbar').innerHTML = topbarHTML(route);
+  $('#view').innerHTML = html; if (MOUNT[route]) MOUNT[route]();
+  window.scrollTo(0, 0);
+}
+function part(id, html){ const el = document.getElementById(id); if (el) el.innerHTML = html; }
+
+/* ---------- modal + sheet + toast ---------- */
+function openDialog(d){ if (typeof d.showModal === 'function') { if (!d.open) d.showModal(); } else d.setAttribute('open', ''); }
+function closeDialog(d){ if (typeof d.close === 'function' && d.open) d.close(); else d.removeAttribute('open'); }
+function openModal(title, body, foot, opts){ const d = $('#modal'); opts = opts || {}; d.className = 'modal' + (opts.wide ? ' modal--wide' : '');
+  d.innerHTML = '<div class="modal__head"><h2>' + title + '</h2><button class="btn btn--ghost btn--icon btn--sm" data-act="modal-close" aria-label="Close">' + ic('x') + '</button></div>' + (opts.form ? '<form data-form="' + opts.form + '" novalidate>' : '') + '<div class="modal__body">' + body + '</div>' + (foot ? '<div class="modal__foot">' + foot + '</div>' : '') + (opts.form ? '</form>' : '');
+  openDialog(d); const first = d.querySelector('input:not([type=hidden]):not([type=file]), select, textarea, button.btn--primary'); if (first && first.focus) try { first.focus({preventScroll:true}); } catch (e) { first.focus(); } }
+function closeModal(){ closeDialog($('#modal')); }
+function toast(msg, opts){ opts = opts || {}; const t = document.createElement('div'); t.className = 'toast' + (opts.kind === 'crit' ? ' toast--crit' : ''); t.setAttribute('role', 'status');
+  t.innerHTML = '<div class="grow">' + msg + '</div>' + (opts.action ? '<button type="button" class="toast__act">' + esc(opts.action.label) + '</button>' : '') + '<button type="button" aria-label="Dismiss">' + ic('x') + '</button>';
+  const remove = () => { if (t.parentNode) t.parentNode.removeChild(t); clearTimeout(timer); };
+  const timer = setTimeout(remove, opts.ms || (opts.action ? 8000 : 5000));
+  if (opts.action) t.querySelector('.toast__act').addEventListener('click', () => { opts.action.fn(); remove(); });
+  t.querySelector('[aria-label="Dismiss"]').addEventListener('click', remove);
+  $('#toasts').appendChild(t); }
+const fel = (form, name) => form.querySelector('[name="' + name + '"]');
+const fv = (form, name) => { const el = fel(form, name); return el ? el.value : ''; };
+function fieldError(form, name, msg){ const input = form.querySelector('[name="' + name + '"]'); if (!input) return; const f = input.closest('.field'); if (f) { f.classList.add('is-error'); const h = f.querySelector('.help'); if (h) h.textContent = msg; } input.setAttribute('aria-invalid', 'true'); if (!form.querySelector('[aria-invalid="true"]:focus')) input.focus(); }
+function clearErrors(form){ $$('.field.is-error', form).forEach(f => { f.classList.remove('is-error'); const h = f.querySelector('.help'); if (h) h.textContent = h.dataset.help || ''; }); $$('[aria-invalid]', form).forEach(i => i.removeAttribute('aria-invalid')); }
+function field(label, inner, help, cls){ return '<div class="field ' + (cls || '') + '"><label for="' + (inner.match(/id="([^"]+)"/) || [,''])[1] + '">' + label + '</label>' + inner + '<div class="help" data-help="' + esc(help || '') + '">' + esc(help || '') + '</div></div>'; }
+function input(id, name, attrs){ attrs = attrs || ''; return '<input ' + (/class="/.test(attrs) ? '' : 'class="input" ') + 'id="' + id + '" name="' + name + '" ' + attrs + '>'; }
+function select(id, name, options, value, attrs){ return '<span class="sel"><select class="input" id="' + id + '" name="' + name + '" ' + (attrs || '') + '>' + options.map(o => '<option value="' + esc(o[0]) + '"' + (String(o[0]) === String(value) ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join('') + '</select></span>'; }
+
+/* ---------- pages ---------- */
+const PAGES = {}; const MOUNT = {};
+function deniedPage(title){ return '<div class="card" style="max-width:36rem"><div class="stack"><div class="row">' + ic('lock') + '<h2>' + esc(title) + ' is for admins</h2></div><p class="note">Staff accounts can sell, check stock, look up invoices and manage customers. Cost prices, profit and reports stay with the admin login.</p><div class="row"><a class="btn btn--primary" href="#sell">Go to Sell</a><button class="btn" data-act="logout">Switch account</button></div></div></div>'; }
+
+function loginPage(){
+  const u = S.users.filter(x => x.active);
+  return '<div class="login"><div class="login__form"><div><div class="brand" style="padding-left:0"><div class="brand__mark">' + (S.settings.logo ? '<img src="' + S.settings.logo + '" alt="">' : esc(initials(S.settings.name))) + '</div><div><div class="brand__name">' + esc(S.settings.name) + '</div><div class="brand__sub">Store system · prototype</div></div></div><h1>Sign in to the counter</h1><p class="note">Clickable prototype with sample data. Pick a demo account to see what each role gets.</p></div>' +
+    '<form data-form="login" class="stack" novalidate>' + field('Email', input('login-email', 'email', 'type="email" autocomplete="username" placeholder="name@amari.demo"'), '') + field('Password', input('login-pass', 'password', 'type="password" autocomplete="current-password" placeholder="••••••••"'), 'Demo passwords are shown on the account buttons') +
+    '<button class="btn btn--primary btn--lg" type="submit" id="login-btn">Sign in</button></form>' +
+    '<div class="demo"><div class="label">Demo accounts</div>' + u.filter(x => x.id === 'U1' || x.id === 'U2').map(x => '<button type="button" data-act="demo-fill" data-id="' + x.id + '"><span class="user__avatar">' + esc(initials(x.name)) + '</span><span class="grow"><b>' + esc(x.name) + ' · ' + (x.role === 'admin' ? 'Admin' : 'Staff') + '</b><small>' + esc(x.email) + ' · password ' + esc(x.pass) + '</small></span>' + ic('arrow') + '</button>').join('') + '</div>' +
+    '<p class="note">Sample data resets from <a href="#" data-act="reset-demo">reset demo data</a>.</p></div>' +
+    '<div class="roles"><div class="card"><h2>Admin sees everything</h2><ul style="margin-top:0.75rem">' + ['Dashboard with daily and monthly sales, profit and top sellers', 'Buying prices, margins and the activity log', 'Reports exportable to Excel', 'Staff accounts and what each role can do', 'Suppliers, purchase orders and store setup'].map(t => '<li>' + ic('check') + '<span>' + t + '</span></li>').join('') + '</ul></div>' +
+    '<div class="card"><h2>Staff ring up sales</h2><ul style="margin-top:0.75rem">' + ['Fast sales screen with barcode scanning and discounts', 'Stock levels and low-stock alerts', 'Invoices, receipts and returns', 'Customer details and purchase history'].map(t => '<li>' + ic('check') + '<span>' + t + '</span></li>').join('') + ['No buying prices, profit or margins anywhere', 'Cannot edit prices or delete records'].map(t => '<li class="no">' + ic('eyeoff') + '<span>' + t + '</span></li>').join('') + '</ul></div>' +
+    '<p class="note">Every change is logged against the person who made it, so stock counts stop drifting.</p></div></div>';
+}
+
+/* Dashboard */
+function spark(values){ const w = 120, h = 36, max = Math.max.apply(null, values.concat([1])); const pts = values.map((v, i) => [i * (w / (values.length - 1 || 1)), h - 4 - (v / max) * (h - 8)]);
+  const line = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' '); const last = pts[pts.length - 1];
+  return '<svg class="spark" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none" aria-hidden="true"><path d="' + line + ' L' + w + ',' + h + ' L0,' + h + ' Z" fill="var(--color-accent-soft)"/><path d="' + line + '" fill="none" stroke="var(--color-accent)" stroke-width="1.5" vector-effect="non-scaling-stroke"/><circle cx="' + last[0].toFixed(1) + '" cy="' + last[1].toFixed(1) + '" r="2.5" fill="var(--color-accent)"/></svg>'; }
+function delta(cur, prev, prevLabel, money_){ if (!prev) return '<span class="tile__delta"><b>—</b><span>No sales ' + esc(prevLabel) + ' to compare</span></span>'; const d = (cur - prev) / Math.abs(prev) * 100; const up = d >= 0; return '<span class="tile__delta"><b class="' + (up ? '' : 'down') + '">' + (up ? '+' : '') + d.toFixed(1) + '%</b><span>vs ' + esc(prevLabel) + ' (' + (money_ ? money(prev) : int(prev)) + ')</span></span>'; }
+function tile(label, value, deltaHtml, values){ return '<div class="tile"><span class="label">' + label + '</span><span class="tile__value">' + value + '</span>' + deltaHtml + (values ? spark(values) : '') + '</div>'; }
+function barChart(series){ const w = 640, h = 220, padL = 44, padB = 28, padT = 12; const max = Math.max.apply(null, series.map(s => s.value).concat([1])); const niceMax = Math.ceil(max / 250) * 250 || 250;
+  const n = series.length, slot = (w - padL - 8) / n, bw = Math.min(slot - 4, 34); const plotH = h - padB - padT; let out = '';
+  [0, 0.5, 1].forEach(f => { const y = padT + plotH - f * plotH; out += '<line class="grid" x1="' + padL + '" x2="' + w + '" y1="' + y.toFixed(1) + '" y2="' + y.toFixed(1) + '"/><text x="' + (padL - 6) + '" y="' + (y + 4).toFixed(1) + '" text-anchor="end">' + (f ? '$' + Math.round(niceMax * f).toLocaleString('en-AU') : '0') + '</text>'; });
+  series.forEach((s, i) => { const x = padL + i * slot + (slot - bw) / 2; const bh = Math.max(0, s.value / niceMax * plotH); const y = padT + plotH - bh; const r = Math.min(4, bh);
+    const d = bh > 0 ? 'M' + x + ',' + (y + bh) + ' L' + x + ',' + (y + r) + ' Q' + x + ',' + y + ' ' + (x + r) + ',' + y + ' L' + (x + bw - r) + ',' + y + ' Q' + (x + bw) + ',' + y + ' ' + (x + bw) + ',' + (y + r) + ' L' + (x + bw) + ',' + (y + bh) + ' Z' : '';
+    out += '<path class="bar' + (i === n - 1 ? ' is-today' : '') + '" d="' + d + '" tabindex="0" role="img" aria-label="' + esc(s.short + ': ' + money(s.value)) + '" data-tip="' + esc(s.short + ' · ' + money(s.value) + ' · ' + s.stats.tx + ' sales') + '"/>';
+    if (i % 2 === 0 || n <= 8) out += '<text x="' + (x + bw / 2).toFixed(1) + '" y="' + (h - 8) + '" text-anchor="middle">' + esc(s.label) + '</text>'; });
+  out += '<line class="axis" x1="' + padL + '" x2="' + w + '" y1="' + (padT + plotH) + '" y2="' + (padT + plotH) + '"/>';
+  return '<div class="chart" id="chart"><svg viewBox="0 0 ' + w + ' ' + h + '" role="group" aria-label="Sales by day, last 14 days">' + out + '</svg></div>'; }
+PAGES.dashboard = function(){
+  const P = periodRanges(S.ui.period); const cur = salesStats(P.cur[0], P.cur[1]); const prev = salesStats(P.prev[0], P.prev[1]);
+  const days = dailySeries(14); const vals = days.map(d => d.value); const low = lowProducts().sort((a, b) => a.qty - b.qty); const top = topProducts(P.cur[0], P.cur[1], 6);
+  const payMix = {}; S.invoices.forEach(i => { if (inRange(i.ts, P.cur[0], P.cur[1])) payMix[i.pay] = (payMix[i.pay] || 0) + i.total; }); const payTotal = Object.values(payMix).reduce((a, b) => a + b, 0) || 1;
+  const seg = ['day', 'week', 'month'].map(p => '<button type="button" data-act="period" data-id="' + p + '" aria-pressed="' + (S.ui.period === p) + '">' + (p === 'day' ? 'Day' : p === 'week' ? 'Week' : 'Month') + '</button>').join('');
+  return '<div class="page-head"><div><h1>Good ' + (new Date().getHours() < 12 ? 'morning' : new Date().getHours() < 17 ? 'afternoon' : 'evening') + ', ' + esc(me().name.split(' ')[0]) + '</h1><p class="lede">How ' + esc(S.settings.name) + ' is trading over the ' + esc(P.label) + '.</p></div><div class="seg" role="group" aria-label="Period">' + seg + '</div></div>' +
+    '<div class="tiles">' + tile('Sales', money(cur.revenue), delta(cur.revenue, prev.revenue, P.prevLabel, true), vals) + tile('Profit', money(cur.profit), delta(cur.profit, prev.profit, P.prevLabel, true), days.map(d => d.stats.profit)) + tile('Transactions', int(cur.tx), delta(cur.tx, prev.tx, P.prevLabel, false), days.map(d => d.stats.tx)) + tile('Average sale', money(cur.basket), delta(cur.basket, prev.basket, P.prevLabel, true), days.map(d => d.stats.basket)) + '</div>' +
+    '<div class="dash"><div class="card"><div class="card__head"><h2>Sales by day</h2><span class="note">Last 14 days · today in blue</span></div>' + barChart(days) + '</div>' +
+    '<div class="card"><div class="card__head"><h2>Needs reordering</h2><a href="#inventory" class="note">All stock</a></div>' + (low.length ? '<ul class="plain list">' + low.slice(0, 7).map(p => '<li><span class="t">' + esc(p.name) + '</span><span class="status status--' + stockStatus(p) + '">' + (p.qty ? p.qty + ' left' : 'Out') + '</span></li>').join('') + '</ul><div style="margin-top:0.75rem"><a class="btn btn--sm" href="#suppliers">Create purchase order</a></div>' : '<div class="empty">Everything is above its reorder level.</div>') + '</div>' +
+    '<div class="card"><div class="card__head"><h2>Top sellers</h2><span class="note">' + esc(P.label) + '</span></div>' + (top.length ? '<ul class="plain bars">' + top.map(t => '<li><div><div class="name">' + esc(t.name) + '</div><div class="track"><div class="fill" style="width:' + Math.round(t.qty / top[0].qty * 100) + '%"></div></div></div><span class="num">' + t.qty + ' sold</span></li>').join('') + '</ul>' : '<div class="empty">No sales in this period yet.</div>') + '</div>' +
+    '<div class="card"><div class="card__head"><h2>Payments</h2><span class="note">' + esc(P.label) + '</span></div><ul class="plain bars">' + ['Card', 'Cash', 'Bank'].map(k => '<li><div><div class="name">' + k + (k === 'Bank' ? ' transfer' : '') + '</div><div class="track"><div class="fill" style="width:' + Math.round((payMix[k] || 0) / payTotal * 100) + '%"></div></div></div><span class="num">' + money(payMix[k] || 0) + '</span></li>').join('') + '</ul>' +
+    '<div class="card__head" style="margin-top:1.25rem"><h2>Recent activity</h2><a href="#activity" class="note">Full log</a></div><ul class="plain list">' + S.activity.slice(0, 5).map(a => '<li><span class="t">' + esc(userName(a.user)) + ' · ' + esc(a.action.toLowerCase()) + ' ' + esc(a.record) + '</span><span class="note">' + esc(fmtTime(a.ts)) + '</span></li>').join('') + '</ul></div></div>';
+};
+MOUNT.dashboard = function(){ const tip = $('#tip'); const chart = $('#chart'); if (!chart) return;
+  const show = el => { const r = el.getBoundingClientRect(); tip.textContent = el.dataset.tip; tip.hidden = false; tip.style.left = (r.left + r.width / 2 + window.scrollX) + 'px'; tip.style.top = (r.top + window.scrollY) + 'px'; };
+  const hide = () => { tip.hidden = true; };
+  $$('.bar', chart).forEach(b => { b.addEventListener('mouseenter', () => show(b)); b.addEventListener('mouseleave', hide); b.addEventListener('focus', () => show(b)); b.addEventListener('blur', hide); }); };

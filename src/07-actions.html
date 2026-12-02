@@ -1,0 +1,82 @@
+/* ---------- actions ---------- */
+function refreshPosCart(){ part('pos-cart', cartHTML()); }
+const ACT = {
+  'nav-open'(){ openDialog($('#sheet')); }, 'nav-close'(){ closeDialog($('#sheet')); }, 'modal-close'(){ closeModal(); },
+  'logout'(){ if (S.session) log('login', 'Signed out', S.session.id, ''); S.session = null; S.cart = { lines:[], discType:'none', discValue:0, customerId:'', pay:'Card', tendered:'' }; Object.assign(S.ui, { posQuery:'', posCat:'All', invQuery:'', invCat:'All', invLow:false, invoiceQuery:'', custQuery:'', custId:'', retInvoice:'' }); save(); closeDialog($('#sheet')); closeModal(); go('login'); },
+  'demo-fill'(el){ const u = byId(S.users, el.dataset.id); $('#login-email').value = u.email; $('#login-pass').value = u.pass; $('#login-btn').focus(); },
+  'reset-demo'(){ openModal('Reset demo data?', '<p>Every sale, product change and setting made in this prototype goes back to the sample set. Type <b class="mono">RESET</b> to confirm.</p><div class="field"><label for="reset-word">Confirmation</label><input class="input input--mono" id="reset-word" autocomplete="off"><div class="help"></div></div>', '<button type="button" class="btn" data-act="modal-close">Keep my data</button><button type="button" class="btn btn--danger" data-act="reset-go">Reset</button>'); },
+  'reset-go'(){ const w = $('#reset-word'); if (!w || w.value.trim().toUpperCase() !== 'RESET') { if (w) { w.closest('.field').classList.add('is-error'); w.closest('.field').querySelector('.help').textContent = 'Type RESET to confirm.'; } return; } const wasIn = !!S.session; try { localStorage.removeItem('amari-pos'); } catch (e) {} S = seedState(); closeModal(); if (wasIn) go('login'); else render(); toast('Demo data reset.', {ms:3000}); },
+  'period'(el){ S.ui.period = el.dataset.id; save(); render(); },
+  'pos-add'(el){ posAdd(el.dataset.id); }, 'pos-inc'(el){ posAdd(el.dataset.id); },
+  'pos-dec'(el){ const i = S.cart.lines.findIndex(l => l.sku === el.dataset.id); if (i < 0) return; if (S.cart.lines[i].qty > 1) S.cart.lines[i].qty--; else S.cart.lines.splice(i, 1); save(); refreshPosCart(); },
+  'pos-clear'(){ S.cart = { lines:[], discType:'none', discValue:0, customerId:'', pay:'Card', tendered:'' }; save(); refreshPosCart(); },
+  'pos-pay'(el){ S.cart.pay = el.dataset.id; save(); refreshPosCart(); if (el.dataset.id === 'Cash') { const t = $('#cart-tendered'); if (t) t.focus(); } },
+  'pos-cat'(el){ S.ui.posCat = el.dataset.id; $$('[data-act="pos-cat"]').forEach(c => c.setAttribute('aria-pressed', c.dataset.id === el.dataset.id)); part('pos-grid', posGridHTML()); },
+  'pos-scan'(){ simulateScan('pos'); }, 'pos-complete'(){ completeSale(); },
+  'pos-override'(){ const opts = S.cart.lines.map(l => [l.sku, l.name + ' · ' + money(l.price)]); openModal('Change a price on this sale', '<p class="note">Admin only. The original price stays on the product; this sale records the override and the reason.</p><div class="form-grid">' + field('Line', select('ov-sku', 'sku', opts, opts[0][0]), '') + field('New price (inc GST)', input('ov-price', 'price', 'type="number" min="0.05" step="0.05" inputmode="decimal" required'), '') + field('Reason', input('ov-reason', 'reason', 'placeholder="e.g. price match, open box" required'), '', 'full') + '</div>', '<button type="button" class="btn" data-act="modal-close">Cancel</button><button type="submit" class="btn btn--primary">Apply to this sale</button>', {form:'override'}); },
+  'inv-add'(){ productModal(''); }, 'inv-edit'(el){ productModal(el.dataset.id); }, 'inv-adjust'(el){ adjustModal(el.dataset.id); }, 'inv-delete'(el){ deleteProduct(el.dataset.id); },
+  'inv-import'(){ IMP.step = 1; IMP.rows = []; IMP.result = null; importModal(); }, 'inv-scan'(){ simulateScan('inv'); },
+  'inv-low'(el){ S.ui.invLow = !S.ui.invLow; el.setAttribute('aria-pressed', S.ui.invLow); part('inv-table', invRows()); },
+  'imp-sample'(){ importLoadRows('sample-products.csv', parseCSV(SAMPLE_CSV)); }, 'imp-back'(){ IMP.step = 1; importModal(); }, 'imp-run'(){ if (IMP.map.sku < 0 || IMP.map.name < 0 || IMP.map.price < 0) { toast('Match the SKU, name and selling price columns first.', {kind:'crit'}); return; } importRun(); },
+  'invoice-view'(el){ openReceipt(el.dataset.id); }, 'return-view'(el){ openReceipt(el.dataset.id, true); },
+  'receipt-print'(){ toast('Sent to the ' + esc(S.settings.paper) + 'mm printer. Nothing prints from this preview.', {ms:4000}); },
+  'receipt-pdf'(){ toast('The live system opens the PDF invoice here. Downloads are off in this preview.', {ms:4500}); },
+  'receipt-return'(el){ closeModal(); S.ui.retInvoice = el.dataset.id; save(); go('returns'); },
+  'ret-pick'(el){ S.ui.retInvoice = el.dataset.id; save(); render(); }, 'ret-clear'(){ S.ui.retInvoice = ''; save(); render(); },
+  'cust-add'(){ customerModal(''); }, 'cust-edit'(el){ customerModal(el.dataset.id); }, 'cust-view'(el){ S.ui.custId = el.dataset.id; save(); render(); },
+  'cust-sell'(el){ S.cart.customerId = el.dataset.id; save(); go('sell'); },
+  'rep-tab'(el){ S.ui.repTab = el.dataset.id; save(); render(); }, 'rep-export'(){ exportModal(); },
+  'staff-add'(){ staffModal(''); }, 'staff-edit'(el){ staffModal(el.dataset.id); }, 'staff-toggle'(el){ toggleStaff(el.dataset.id); },
+  'sup-tab'(el){ S.ui.supTab = el.dataset.id; save(); render(); }, 'sup-add'(){ supplierModal(''); }, 'sup-edit'(el){ supplierModal(el.dataset.id); },
+  'po-new'(){ PO.lines = []; PO.supplier = S.suppliers[0].id; poModal(); }, 'po-view'(el){ poView(el.dataset.id); }, 'po-receive'(el){ poReceive(el.dataset.id); },
+  'po-order'(el){ const po = byId(S.pos, el.dataset.id); if (!po || po.status !== 'draft') return; po.status = 'ordered'; log('stock', 'Raised purchase order', po.id, supplierName(po.supplier) + ' · ' + po.lines.reduce((a, l) => a + l.qty, 0) + ' units'); save(); closeModal(); render(); },
+  'po-remove-line'(el){ PO.lines.splice(+el.dataset.id, 1); poModal(); },
+  'po-suggest'(){ const low = S.products.filter(p => p.supplier === PO.supplier && stockStatus(p) !== 'ok' && !PO.lines.some(l => l.sku === p.sku)); if (!low.length) { $('#po-error').textContent = 'Nothing from this supplier is below its reorder level.'; return; } low.forEach(p => PO.lines.push({ sku:p.sku, name:p.name, qty:Math.max(p.reorder * 2 - p.qty, p.reorder || 1), cost:p.cost })); poModal(); },
+  'po-save'(el){ poSave(el.dataset.id); },
+  'setup-logo-clear'(){ S.settings.logo = ''; log('settings', 'Changed store setup', 'settings', 'Logo removed'); save(); render(); }
+};
+const CHANGE = {
+  'pos-customer'(el){ S.cart.customerId = el.value; save(); },
+  'pos-disc'(){ const type = $('#cart-disctype').value; const val = $('#cart-discval').value; S.cart.discType = type; S.cart.discValue = type === 'none' ? 0 : Math.max(0, +val || 0); S.cart.discError = '';
+    if (type !== 'none' && !isAdmin()) { if (!S.perms.staffDiscount) S.cart.discError = 'Discounts are turned off for staff accounts.'; else { const t = cartTotals(); const pctOf = type === 'pct' ? S.cart.discValue : t.subtotal ? S.cart.discValue / t.subtotal * 100 : 0; if (pctOf > S.perms.staffDiscountMax) S.cart.discError = 'Staff discounts are capped at ' + S.perms.staffDiscountMax + '%. Ask an admin to approve more.'; } }
+    save(); refreshPosCart(); if (type !== 'none' && !val) { const v = $('#cart-discval'); if (v) v.focus(); } },
+  'inv-cat'(el){ S.ui.invCat = el.value; part('inv-table', invRows()); },
+  'imp-map'(){ IMP_FIELDS.forEach(f => { const s = $('#imp-' + f[0]); if (s) IMP.map[f[0]] = +s.value; }); part('imp-preview', importPreview()); },
+  'rep-range'(){ const r = $('#rep-range'); if (r) S.ui.repRange = r.value; const f = $('#rep-from'), t = $('#rep-to'); if (f) S.ui.repFrom = f.value; if (t) S.ui.repTo = t.value; if (S.ui.repRange === 'custom' && !S.ui.repFrom) { S.ui.repFrom = dkey(addDays(new Date(), -14)); S.ui.repTo = todayKey(); } save(); render(); },
+  'act-filter'(){ S.ui.actType = $('#act-type').value; S.ui.actUser = $('#act-user').value; save(); render(); },
+  'perm'(el){ const k = el.dataset.id; if (k === 'staffDiscountMax') S.perms[k] = Math.min(100, Math.max(0, Math.floor(+el.value || 0))); else S.perms[k] = el.checked; log('staff', 'Changed staff permissions', 'roles', k + ' → ' + S.perms[k]); save(); render(); },
+  'po-sup'(el){ PO.supplier = el.value; }, 'po-qty'(el){ const l = PO.lines[+el.dataset.id]; if (l) l.qty = Math.max(1, Math.floor(+el.value || 1)); poModal(); },
+  'po-add-line'(el){ const p = S.products.find(x => x.sku === el.value); if (!p) return; PO.lines.push({ sku:p.sku, name:p.name, qty:Math.max(p.reorder * 2 - p.qty, 1), cost:p.cost }); poModal(); },
+  'setup-logo'(el){ setLogo(el.files && el.files[0]); }
+};
+const FORM = {
+  login(form){ clearErrors(form); const email = fv(form,'email').trim().toLowerCase(); const pass = fv(form,'password'); const u = S.users.find(x => x.email.toLowerCase() === email);
+    if (!u) { fieldError(form, 'email', 'No account with that email. Use one of the demo accounts below.'); return; } if (!u.active) { fieldError(form, 'email', 'This account has been deactivated. Ask the admin.'); return; } if (u.pass !== pass) { fieldError(form, 'password', 'That password is not right for ' + u.name.split(' ')[0] + '.'); return; }
+    const btn = $('#login-btn'); if (btn) btn.dataset.state = 'loading'; S.session = { id:u.id, role:u.role }; u.lastActive = Date.now(); log('login', 'Signed in', u.id, u.role === 'admin' ? 'Admin' : 'Staff'); save(); go(u.role === 'admin' ? 'dashboard' : 'sell'); },
+  product(form){ saveProduct(form); }, adjust(form){ applyAdjust(form); }, customer(form){ saveCustomer(form); }, staff(form){ saveStaff(form); }, supplier(form){ saveSupplier(form); }, setup(form){ saveSetup(form); },
+  'ret-find'(form){ const q = fv(form,'q').trim().toUpperCase(); const err = $('#ret-find-error'); const inv = S.invoices.find(i => i.id === q) || S.invoices.find(i => i.id.endsWith('-' + q)); if (!inv) { err.textContent = 'No invoice ' + q + '. Check the number on the receipt, or pick one from the list.'; return; } S.ui.retInvoice = inv.id; save(); render(); },
+  'return'(form){ processReturn(form); },
+  override(form){ clearErrors(form); const l = S.cart.lines.find(x => x.sku === fv(form,'sku')); const price = +fv(form,'price'); if (!(price > 0)) { fieldError(form, 'price', 'Enter the new price.'); return; } if (!fv(form,'reason').trim()) { fieldError(form, 'reason', 'Give a reason; it goes on the activity log.'); return; } const was = l.price; l.price = r2(price); l.override = true; log('sale', 'Price override on open sale', l.sku, money(was) + ' → ' + money(l.price) + ' · ' + fv(form,'reason').trim()); save(); closeModal(); refreshPosCart(); }
+};
+
+/* ---------- events ---------- */
+document.addEventListener('click', e => { const el = e.target.closest('[data-act]'); if (!el) { const d = e.target; if (d.tagName === 'DIALOG' && e.target === d) closeDialog(d); return; } const act = el.dataset.act; if (ACT[act]) { if (el.tagName === 'A') e.preventDefault(); ACT[act](el, e); } });
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches && e.target.matches('tr[data-act]')) { e.preventDefault(); e.target.click(); } });
+document.addEventListener('change', e => { const el = e.target.closest('[data-act-change]'); if (el && CHANGE[el.dataset.actChange]) CHANGE[el.dataset.actChange](el, e); if (e.target.id === 'imp-file' && e.target.files && e.target.files[0]) importFile(e.target.files[0]); });
+document.addEventListener('submit', e => { const f = e.target; if (f.dataset && f.dataset.form) { e.preventDefault(); if (FORM[f.dataset.form]) FORM[f.dataset.form](f, e); } });
+document.addEventListener('input', e => { const t = e.target; if (!t.id) return;
+  if (t.id === 'pos-search') { S.ui.posQuery = t.value; part('pos-grid', posGridHTML()); }
+  else if (t.id === 'inv-search') { S.ui.invQuery = t.value; part('inv-table', invRows()); }
+  else if (t.id === 'inv-search-invoices') { S.ui.invoiceQuery = t.value; part('inv-list', invoiceTable(S.invoices.slice().reverse().filter(i => { const q = t.value.trim().toLowerCase(); return !q || i.id.toLowerCase().includes(q) || customerName(i.customerId).toLowerCase().includes(q) || i.lines.some(l => l.name.toLowerCase().includes(q)); }).slice(0, 60))); }
+  else if (t.id === 'cust-search') { S.ui.custQuery = t.value; const q = t.value.trim().toLowerCase(); part('cust-list', customerList(S.customers.filter(c => !q || c.name.toLowerCase().includes(q) || c.phone.includes(q) || c.email.toLowerCase().includes(q)).sort((a, b) => a.name.localeCompare(b.name)))); }
+  else if (t.id === 'cart-tendered') { S.cart.tendered = t.value; save(); const out = $('#change-out'); if (out) out.textContent = money(Math.max(0, (+t.value || 0) - cartTotals().total)); }
+});
+document.addEventListener('keydown', e => { if (e.key !== 'Enter' || !e.target.id) return;
+  if (e.target.id === 'pos-search') { e.preventDefault(); const q = e.target.value.trim().toLowerCase(); if (!q) return; const exact = S.products.find(p => p.barcode === q || p.sku.toLowerCase() === q); const list = S.products.filter(p => p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q) || p.barcode.includes(q));
+    const p = exact || (list.length === 1 ? list[0] : null); if (p) posAdd(p.sku, true); else if (!list.length) toast('No product with barcode or SKU ' + esc(e.target.value.trim()) + '.', {kind:'crit'}); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { const s = $('#sheet'); if (s && s.open) closeDialog(s); } });
+window.addEventListener('hashchange', () => { if (currentRoute() !== lastRoute || !S.session) render(); });
+$('#sheet').addEventListener('click', e => { if (e.target.closest('a[href^="#"]')) closeDialog($('#sheet')); });
+render();
+})();
+</script>

@@ -1,0 +1,268 @@
+<div class="app" id="app" data-mode="login">
+  <aside class="rail" id="rail" aria-label="Main navigation"></aside>
+  <div class="main">
+    <header class="topbar" id="topbar"></header>
+    <main class="view" id="view"></main>
+  </div>
+</div>
+<dialog class="sheet" id="sheet" aria-label="Menu"><div class="rail" id="sheet-rail"></div><button class="btn btn--ghost btn--icon sheet__close" data-act="nav-close" aria-label="Close menu"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></dialog>
+<dialog class="modal" id="modal"></dialog>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<div class="tip" id="tip" hidden></div>
+<script>
+(function(){
+'use strict';
+/* ---------- helpers ---------- */
+const $ = (s, r) => (r||document).querySelector(s);
+const $$ = (s, r) => Array.from((r||document).querySelectorAll(s));
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const r2 = n => Math.round((+n || 0) * 100) / 100;
+const money = n => { const v = r2(n); const s = Math.abs(v).toLocaleString('en-AU', {minimumFractionDigits:2, maximumFractionDigits:2}); return (v < 0 ? '-$' : '$') + s; };
+const int = n => (+n || 0).toLocaleString('en-AU');
+const pad = (n, l) => String(n).padStart(l || 2, '0');
+const dkey = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const parseKey = k => { const p = k.split('-').map(Number); return new Date(p[0], p[1] - 1, p[2]); };
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const fmtDate = (ts, o) => new Date(ts).toLocaleDateString('en-AU', o || {day:'numeric', month:'short', year:'numeric'});
+const fmtTime = ts => new Date(ts).toLocaleTimeString('en-AU', {hour:'numeric', minute:'2-digit'});
+const fmtDT = ts => fmtDate(ts, {day:'numeric', month:'short'}) + ' · ' + fmtTime(ts);
+const todayKey = () => dkey(new Date());
+const byId = (arr, id) => arr.find(x => x.id === id);
+const rng = seed => { let a = seed >>> 0; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; };
+const ean13 = b => { let s = 0; b.split('').forEach((c, i) => { s += Number(c) * (i % 2 === 0 ? 1 : 3); }); return b + ((10 - (s % 10)) % 10); };
+const initials = n => n.split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
+
+/* ---------- icons (one stroke voice) ---------- */
+const ICONS = {
+  grid:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+  tag:'<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8Z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
+  box:'<path d="M21 8 12 3 3 8v8l9 5 9-5V8Z"/><path d="M3 8l9 5 9-5"/><path d="M12 13v8"/>',
+  receipt:'<path d="M5 3h14v18l-2.5-1.5L14 21l-2-1.5L10 21l-2.5-1.5L5 21V3Z"/><path d="M9 8h6M9 12h6M9 16h3"/>',
+  undo:'<path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.7L3 13"/>',
+  users:'<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7"/><path d="M18.5 14a6 6 0 0 1 3 5.5"/>',
+  chart:'<path d="M3 21h18"/><rect x="5" y="11" width="3" height="7" rx=".5"/><rect x="10.5" y="6" width="3" height="12" rx=".5"/><rect x="16" y="14" width="3" height="4" rx=".5"/>',
+  truck:'<path d="M3 6h11v10H3z"/><path d="M14 10h4l3 3v3h-7"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/>',
+  shield:'<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6l-8-3Z"/><path d="m9 12 2 2 4-4"/>',
+  list:'<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/>',
+  sliders:'<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
+  search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  scan:'<path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><path d="M4 12h16"/>',
+  plus:'<path d="M12 5v14M5 12h14"/>',
+  minus:'<path d="M5 12h14"/>',
+  x:'<path d="M6 6l12 12M18 6 6 18"/>',
+  printer:'<path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="1.5"/><path d="M6 14h12v7H6z"/>',
+  upload:'<path d="M12 16V4m0 0-4 4m4-4 4 4"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
+  download:'<path d="M12 4v12m0 0 4-4m-4 4-4-4"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
+  check:'<path d="m5 12 5 5L20 7"/>',
+  alert:'<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 2.6 17a2 2 0 0 0 1.7 3h15.4a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/>',
+  menu:'<path d="M4 7h16M4 12h16M4 17h16"/>',
+  logout:'<path d="M10 17l5-5-5-5"/><path d="M15 12H3"/><path d="M13 4h6v16h-6"/>',
+  pencil:'<path d="M4 20h4l10.5-10.5a2 2 0 0 0 0-2.8l-1.2-1.2a2 2 0 0 0-2.8 0L4 16v4Z"/>',
+  trash:'<path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13"/>',
+  arrow:'<path d="M5 12h14m-6-6 6 6-6 6"/>',
+  store:'<path d="M3 9 5 4h14l2 5"/><path d="M3 9h18v2a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0V9Z"/><path d="M5 13v7h14v-7"/>',
+  eyeoff:'<path d="M3 3l18 18"/><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"/><path d="M9.9 5.1A10 10 0 0 1 12 5c5 0 9 4 10 7a11 11 0 0 1-2.6 3.7M6.6 6.6A11 11 0 0 0 2 12c1 3 5 7 10 7a10 10 0 0 0 3.4-.6"/>',
+  lock:'<rect x="5" y="11" width="14" height="10" rx="1.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  file:'<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8l-5-5Z"/><path d="M14 3v5h5"/>'
+};
+const ic = n => '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[n] || '') + '</svg>';
+
+/* ---------- seed data (sample records, clearly labelled in the UI) ---------- */
+const CATS = ['Cases','Cables','Chargers','Audio','Storage','Mounts','Screen protection','Computer'];
+const SUPPLIERS = [
+  {id:'SUP-1', name:'Harbour Tech Wholesale', contact:'Dana Whitfield', email:'orders@harbourtech.demo', phone:'02 9000 1180', lead:4},
+  {id:'SUP-2', name:'Southside Imports', contact:'Marco Petrakis', email:'sales@southsideimports.demo', phone:'03 8000 2244', lead:7},
+  {id:'SUP-3', name:'Pacific Cable Supply', contact:'Yuki Tanaka', email:'hello@pacificcable.demo', phone:'07 3000 5512', lead:3}
+];
+const PRODUCT_ROWS = [
+  ['CAS-IP16-CLR','Clear Case iPhone 16','Cases',4.20,24.95,32,10,0],
+  ['CAS-IP16P-BLK','Rugged Case iPhone 16 Pro Black','Cases',6.80,39.95,14,8,0],
+  ['CAS-S25-NVY','Slim Case Galaxy S25 Navy','Cases',4.90,29.95,6,8,0],
+  ['CAS-PIX9-GRY','Soft Case Pixel 9 Grey','Cases',4.10,24.95,0,6,0],
+  ['CAS-IP15-LTH','Leather Wallet Case iPhone 15','Cases',11.50,49.95,9,6,0],
+  ['CAB-USBC-1M','USB-C to USB-C Cable 1m 60W','Cables',2.10,14.95,58,20,2],
+  ['CAB-USBC-2M','USB-C to USB-C Cable 2m 100W','Cables',3.40,19.95,41,20,2],
+  ['CAB-LTG-1M','USB-C to Lightning Cable 1m','Cables',3.90,24.95,12,15,2],
+  ['CAB-HDMI-2M','HDMI 2.1 Cable 2m 8K','Cables',4.60,29.95,23,10,2],
+  ['CAB-USBA-C-1M','USB-A to USB-C Cable 1m','Cables',1.60,12.95,77,20,2],
+  ['CAB-AUX-1M','3.5mm Aux Cable 1m Braided','Cables',1.40,9.95,19,10,2],
+  ['CAB-CHG-3PK','USB-C Cable 3-pack 0.3/1/2m','Cables',5.10,29.95,17,10,2],
+  ['CHG-20W-USBC','20W USB-C Wall Charger','Chargers',5.20,29.95,27,10,1],
+  ['CHG-65W-GAN','65W GaN Charger Dual Port','Chargers',14.80,69.95,11,6,1],
+  ['CHG-CAR-2P','Car Charger Dual USB-C 40W','Chargers',6.10,34.95,4,8,1],
+  ['CHG-WLS-15W','15W Wireless Charging Pad','Chargers',7.40,39.95,16,6,1],
+  ['CHG-PB-10K','Power Bank 10,000mAh USB-C','Chargers',12.30,49.95,18,8,1],
+  ['CHG-PB-20K','Power Bank 20,000mAh 65W','Chargers',24.50,89.95,5,5,1],
+  ['CHG-3IN1-STD','3-in-1 Wireless Charging Stand','Chargers',18.90,79.95,7,4,1],
+  ['CHG-TRV-ADP','Travel Adapter AU to UK/EU/US','Chargers',6.70,34.95,10,6,1],
+  ['AUD-TWS-BLK','True Wireless Earbuds Black','Audio',21.00,79.95,13,6,0],
+  ['AUD-TWS-ANC','ANC Earbuds Graphite','Audio',38.00,149.95,6,4,0],
+  ['AUD-WIRED-C','USB-C Wired Earphones','Audio',4.30,24.95,22,10,0],
+  ['AUD-BT-SPK','Bluetooth Speaker Portable','Audio',19.60,69.95,9,5,0],
+  ['AUD-OE-HP','Over-Ear Bluetooth Headphones','Audio',33.00,129.95,3,4,0],
+  ['STO-SD-64','microSD 64GB A2 V30','Storage',6.40,19.95,35,15,1],
+  ['STO-SD-128','microSD 128GB A2 V30','Storage',9.80,29.95,24,15,1],
+  ['STO-SD-256','microSD 256GB A2 V30','Storage',17.50,54.95,8,10,1],
+  ['STO-USB-64','USB 3.2 Flash Drive 64GB','Storage',5.20,17.95,29,10,1],
+  ['STO-SSD-1T','Portable SSD 1TB USB-C','Storage',68.00,149.95,6,3,1],
+  ['STO-RDR-C','USB-C SD Card Reader','Storage',3.80,19.95,15,8,1],
+  ['MNT-CAR-VNT','Car Vent Phone Mount Magnetic','Mounts',4.70,24.95,21,8,2],
+  ['MNT-DSK-ALU','Aluminium Desk Phone Stand','Mounts',5.90,29.95,12,6,2],
+  ['MNT-TRI-MINI','Mini Tripod with Phone Clamp','Mounts',6.20,29.95,2,5,2],
+  ['MNT-TAB-ARM','Tablet Stand Adjustable','Mounts',11.40,44.95,7,4,2],
+  ['SCR-IP16-TG','Tempered Glass iPhone 16','Screen protection',1.30,19.95,64,20,0],
+  ['SCR-IP16P-TG','Tempered Glass iPhone 16 Pro','Screen protection',1.30,19.95,10,20,0],
+  ['SCR-S25-FLM','Screen Film Galaxy S25 2-pack','Screen protection',1.10,14.95,33,15,0],
+  ['SCR-IPAD-11','Tempered Glass iPad 11','Screen protection',2.60,24.95,14,8,0],
+  ['SCR-AW-45','Watch Protector 45mm 2-pack','Screen protection',1.50,14.95,26,10,0],
+  ['COM-MSE-WL','Wireless Mouse Silent Click','Computer',8.90,34.95,16,6,1],
+  ['COM-KBD-BT','Bluetooth Keyboard Compact','Computer',17.20,59.95,8,4,1],
+  ['COM-HUB-7','USB-C Hub 7-in-1 HDMI 4K','Computer',15.60,59.95,11,5,1],
+  ['COM-WEBCAM','1080p Webcam with Mic','Computer',14.30,49.95,5,4,1],
+  ['COM-SLV-14','Laptop Sleeve 14 inch','Computer',7.10,34.95,13,6,2],
+  ['COM-LAP-STD','Foldable Laptop Stand','Computer',9.40,44.95,9,5,2]
+];
+const CAT_WEIGHT = {Cases:2.5, Cables:3, Chargers:2, Audio:1, Storage:1.5, Mounts:1, 'Screen protection':3, Computer:1};
+const CUSTOMER_ROWS = [
+  ['Marcus Field','0412 338 190','marcus.field@mail.demo'], ['Elena Rossi','0433 902 114','elena.r@mail.demo'],
+  ['Sophie Nguyen','0401 776 230','sophie.ng@mail.demo'], ['Daniel Okafor','0422 150 881',''],
+  ['Isabella Moretti','0455 610 342','bella.moretti@mail.demo'], ['Chen Wei','0498 221 905',''],
+  ['Jack Thompson','0411 087 664','jackt@mail.demo'], ['Amira Hassan','0466 318 220','amira.h@mail.demo'],
+  ['Olivia Barrett','0437 549 118',''], ['Noah Patel','0409 663 274','noah.patel@mail.demo'],
+  ['Grace Kim','0444 805 193','grace.kim@mail.demo'], ['Ethan Walsh','0421 390 557','']
+];
+const USERS = [
+  {id:'U1', name:'Jarryd Williams', email:'jarryd@amari.demo', pass:'admin123', role:'admin', active:true},
+  {id:'U2', name:'Priya Nair', email:'priya@amari.demo', pass:'staff123', role:'staff', active:true},
+  {id:'U3', name:'Liam Carter', email:'liam@amari.demo', pass:'staff123', role:'staff', active:true},
+  {id:'U4', name:'Hannah Lee', email:'hannah@amari.demo', pass:'staff123', role:'staff', active:false}
+];
+const SAMPLE_CSV = 'SKU,Product name,Category,Buy price,Sell price,Qty,Barcode,Reorder level\n' +
+  'CAB-USBC-1M,USB-C to USB-C Cable 1m 60W,Cables,2.10,14.95,40,,20\n' +
+  'SCR-IP16P-TG,Tempered Glass iPhone 16 Pro,Screen protection,1.30,19.95,30,,20\n' +
+  'CAS-S25U-BLK,Rugged Case Galaxy S25 Ultra Black,Cases,6.90,39.95,12,9300123000456,6\n' +
+  'CAB-USBC-3M,USB-C to USB-C Cable 3m 100W,Cables,4.60,24.95,20,,10\n' +
+  'CHG-30W-USBC,30W USB-C Wall Charger,Chargers,6.40,34.95,15,,8\n' +
+  'AUD-NECK-BT,Bluetooth Neckband Earphones,Audio,9.80,39.95,10,,5\n' +
+  'STO-SD-512,microSD 512GB A2 V30,Storage,31.00,89.95,4,,3\n' +
+  'MNT-BIKE-CLP,Bike Handlebar Phone Mount,Mounts,5.30,29.95,8,,4\n' +
+  'SCR-PIX9-TG,Tempered Glass Pixel 9,Screen protection,1.40,19.95,25,,15\n' +
+  'COM-MSE-PAD,Mouse Pad Large Desk Mat,Computer,4.20,24.95,,,5\n' +
+  'COM-USB-EXT,USB-C Extension Cable 1m,Computer,2.80,,12,,6\n' +
+  ',Mystery row with no SKU,Cables,1.00,9.95,3,,2\n';
+
+function seedState(){
+  const S = { v:'amari-pos-v3', session:null, after:null,
+    settings:{ name:'Amari Accessories', tagline:'Electronics accessories', abn:'12 345 678 901', address:'Shop 4, 118 Market Street, Sydney NSW 2000', phone:'02 9000 4411', gst:10, incl:true, currency:'AUD', footer:'Thank you for shopping with us. Returns within 14 days with this receipt.', printer:'80mm thermal · model to confirm', paper:'80', lowDefault:6, logo:'' },
+    perms:{ staffReturns:true, staffDiscount:true, staffDiscountMax:10, staffAdjustStock:false },
+    users: USERS.map(u => Object.assign({}, u, {lastActive:null})),
+    suppliers: SUPPLIERS.map(s => Object.assign({}, s)),
+    products:[], customers:[], invoices:[], returns:[], pos:[], activity:[],
+    cart:{ lines:[], discType:'none', discValue:0, customerId:'', pay:'Card', tendered:'' },
+    ui:{ period:'week', posCat:'All', invCat:'All', invLow:false, repTab:'sales', repRange:'30', repFrom:'', repTo:'', supTab:'orders', actType:'all', actUser:'all', custId:'' }
+  };
+  const rand = rng(20261105);
+  PRODUCT_ROWS.forEach((r, i) => {
+    S.products.push({ sku:r[0], name:r[1], cat:r[2], cost:r[3], price:r[4], qty:r[5], reorder:r[6], supplier:SUPPLIERS[r[7]].id, barcode:ean13('930012' + pad(100 + i, 6)), created:Date.now() - 86400000 * (120 + i) });
+  });
+  CUSTOMER_ROWS.forEach((c, i) => S.customers.push({ id:'C' + (101 + i), name:c[0], phone:c[1], email:c[2], notes:'', created:Date.now() - 86400000 * (90 - i * 5) }));
+  // weighted product picker
+  const pool = []; S.products.forEach((p, i) => { const w = Math.round((CAT_WEIGHT[p.cat] || 1) * 2); for (let k = 0; k < w; k++) pool.push(i); });
+  const staff = S.users.filter(u => u.active);
+  const now = new Date(); let n = 1040;
+  for (let d = 89; d >= 0; d--) {
+    const day = addDays(now, -d); day.setHours(0, 0, 0, 0);
+    const dow = day.getDay();
+    let count = dow === 0 ? 3 + Math.floor(rand() * 4) : dow === 6 ? 9 + Math.floor(rand() * 6) : 6 + Math.floor(rand() * 6);
+    const lastMin = d === 0 ? Math.max(0, (now.getHours() * 60 + now.getMinutes()) - 9 * 60) : 510;
+    if (d === 0) count = Math.max(0, Math.min(count, Math.floor(lastMin / 50)));
+    for (let k = 0; k < count; k++) {
+      const minute = d === 0 ? Math.floor(rand() * lastMin) : Math.floor(rand() * 510);
+      const ts = new Date(day); ts.setMinutes(9 * 60 + minute);
+      const nLines = 1 + (rand() < 0.55 ? 0 : rand() < 0.6 ? 1 : rand() < 0.6 ? 2 : 3);
+      const used = {}; const lines = [];
+      for (let j = 0; j < nLines; j++) {
+        const p = S.products[pool[Math.floor(rand() * pool.length)]]; if (used[p.sku]) continue; used[p.sku] = 1;
+        const q = rand() < 0.78 ? 1 : rand() < 0.8 ? 2 : 3;
+        lines.push({ sku:p.sku, name:p.name, qty:q, price:p.price, cost:p.cost, returned:0 });
+      }
+      const subtotal = r2(lines.reduce((a, l) => a + l.price * l.qty, 0));
+      let discType = 'none', discValue = 0;
+      if (rand() < 0.12) { if (rand() < 0.7) { discType = 'pct'; discValue = rand() < 0.5 ? 5 : 10; } else { discType = 'amt'; discValue = 5; } }
+      const discount = discType === 'pct' ? r2(subtotal * discValue / 100) : discType === 'amt' ? Math.min(discValue, subtotal) : 0;
+      const total = r2(subtotal - discount);
+      const pr = rand(); const pay = pr < 0.58 ? 'Card' : pr < 0.85 ? 'Cash' : 'Bank';
+      let tendered = null; if (pay === 'Cash') { const steps = [5, 10, 20, 50, 100]; tendered = steps.find(s => s >= total) || Math.ceil(total / 50) * 50; }
+      const inv = { id:'INV-' + ts.getFullYear() + '-' + n++, ts:ts.getTime(), staff:staff[Math.floor(rand() * staff.length)].id,
+        customerId: rand() < 0.3 ? S.customers[Math.floor(rand() * S.customers.length)].id : '', lines, subtotal, discType, discValue, discount, total,
+        gst:r2(total - total / (1 + S.settings.gst / 100)), pay, tendered, change: tendered == null ? 0 : r2(tendered - total) };
+      S.invoices.push(inv);
+    }
+  }
+  S.invoices.sort((a, b) => a.ts - b.ts);
+  // sample returns on recent invoices
+  const recent = S.invoices.filter(i => i.ts > Date.now() - 86400000 * 25 && i.lines[0].qty >= 1);
+  const reasons = ['Faulty on arrival', 'Changed mind', 'Wrong item'];
+  [3, 11, 19].forEach((k, i) => { const inv = recent[k]; if (!inv) return; const l = inv.lines[0]; l.returned = 1;
+    const unit = r2(l.price * (1 - (inv.subtotal ? inv.discount / inv.subtotal : 0)));
+    S.returns.push({ id:'RET-2026-00' + (41 + i), invoiceId:inv.id, ts:inv.ts + 86400000 * (1 + i), staff:'U1', lines:[{sku:l.sku, name:l.name, qty:1, amount:unit, cost:l.cost}], reason:reasons[i], method:inv.pay, total:unit }); });
+  // purchase orders
+  const po = (id, sup, days, status, items) => ({ id, supplier:sup, ts:Date.now() - 86400000 * days, status, lines:items.map(it => { const p = S.products.find(x => x.sku === it[0]); return {sku:p.sku, name:p.name, qty:it[1], cost:p.cost}; }), received: status === 'received' ? Date.now() - 86400000 * (days - 4) : null });
+  S.pos.push(po('PO-0031', 'SUP-3', 16, 'received', [['CAB-USBC-1M', 40], ['CAB-USBA-C-1M', 60], ['CAB-HDMI-2M', 20]]));
+  S.pos.push(po('PO-0032', 'SUP-2', 5, 'ordered', [['CHG-PB-20K', 10], ['CHG-CAR-2P', 12], ['COM-WEBCAM', 6]]));
+  S.pos.push(po('PO-0033', 'SUP-1', 1, 'draft', [['AUD-OE-HP', 6], ['SCR-IP16P-TG', 40], ['CAS-S25-NVY', 12]]));
+  // activity trail (last 7 days of sales + a few admin events)
+  S.invoices.filter(i => i.ts > Date.now() - 86400000 * 7).forEach(i => S.activity.push({ ts:i.ts, user:i.staff, type:'sale', action:'Completed sale', record:i.id, detail:i.lines.length + ' item' + (i.lines.length > 1 ? 's' : '') + ' · ' + money(i.total) + ' · ' + i.pay }));
+  S.returns.forEach(r => S.activity.push({ ts:r.ts, user:r.staff, type:'return', action:'Processed return', record:r.id, detail:r.lines[0].name + ' · ' + money(r.total) + ' refunded to ' + r.method }));
+  const ev = (days, user, type, action, record, detail) => S.activity.push({ ts:Date.now() - 86400000 * days - 3600000 * 2, user, type, action, record, detail });
+  ev(12, 'U1', 'product', 'Edited product', 'CHG-65W-GAN', 'Sell price 64.95 → 69.95');
+  ev(12, 'U1', 'stock', 'Received purchase order', 'PO-0031', '120 units into stock');
+  ev(9, 'U2', 'customer', 'Added customer', 'C110', 'Noah Patel');
+  ev(6, 'U1', 'staff', 'Deactivated staff account', 'U4', 'Hannah Lee');
+  ev(5, 'U1', 'stock', 'Adjusted stock', 'MNT-TRI-MINI', '5 → 2 · Stock count');
+  ev(4, 'U1', 'product', 'Added product', 'CAB-CHG-3PK', 'USB-C Cable 3-pack 0.3/1/2m');
+  ev(3, 'U1', 'settings', 'Changed store setup', 'settings', 'Receipt footer updated');
+  ev(2, 'U3', 'customer', 'Edited customer', 'C103', 'Phone number updated');
+  ev(1, 'U1', 'product', 'Deleted product', 'CAS-IP14-CLR', 'Clear Case iPhone 14 · discontinued');
+  S.activity.sort((a, b) => b.ts - a.ts);
+  return S;
+}
+
+/* ---------- state + persistence ---------- */
+let S = null;
+function load(){ try { const raw = localStorage.getItem('amari-pos'); if (raw) { const s = JSON.parse(raw); if (s && s.v === 'amari-pos-v3' && Array.isArray(s.products)) return s; } } catch (e) {} return null; }
+function save(){ try { localStorage.setItem('amari-pos', JSON.stringify(S)); } catch (e) {} }
+S = load() || seedState();
+
+/* ---------- domain helpers ---------- */
+const isAdmin = () => !!(S.session && S.session.role === 'admin');
+const me = () => S.session ? byId(S.users, S.session.id) : null;
+const userName = id => { const u = byId(S.users, id); return u ? u.name : 'Unknown'; };
+const customerName = id => { const c = byId(S.customers, id); return c ? c.name : 'Walk-in customer'; };
+const supplierName = id => { const s = byId(S.suppliers, id); return s ? s.name : '—'; };
+const stockStatus = p => p.qty <= 0 ? 'out' : p.qty <= p.reorder ? 'low' : 'ok';
+const lowProducts = () => S.products.filter(p => stockStatus(p) !== 'ok');
+const gstOf = total => r2(total - total / (1 + S.settings.gst / 100));
+function log(type, action, record, detail){ S.activity.unshift({ ts:Date.now(), user:S.session ? S.session.id : 'U1', type, action, record, detail }); if (S.activity.length > 400) S.activity.length = 400; }
+function nextId(prefix, arr){ let max = 0; arr.forEach(x => { const m = x.id.match(/(\d+)$/); if (m) max = Math.max(max, +m[1]); }); return prefix + (max + 1); }
+function nextInvoiceId(){ const y = new Date().getFullYear(); let max = 1040; S.invoices.forEach(i => { const m = i.id.match(/(\d+)$/); if (m) max = Math.max(max, +m[1]); }); return 'INV-' + y + '-' + (max + 1); }
+
+/* returns in a range reduce revenue/cost; invoices in a range add them */
+function inRange(ts, from, to){ return ts >= from.getTime() && ts < to.getTime(); }
+function salesStats(from, to){
+  let revenue = 0, cost = 0, tx = 0, items = 0, discounts = 0, gst = 0;
+  S.invoices.forEach(i => { if (!inRange(i.ts, from, to)) return; tx++; revenue += i.total; discounts += i.discount; gst += i.gst; i.lines.forEach(l => { items += l.qty; cost += l.cost * l.qty; }); });
+  S.returns.forEach(r => { if (!inRange(r.ts, from, to)) return; revenue -= r.total; gst -= gstOf(r.total); r.lines.forEach(l => { cost -= l.cost * l.qty; items -= l.qty; }); });
+  const net = revenue - gst;
+  return { revenue:r2(revenue), cost:r2(cost), tx, items, discounts:r2(discounts), gst:r2(gst), net:r2(net), profit:r2(net - cost), basket: tx ? r2(revenue / tx) : 0 };
+}
+function dailySeries(days){ const out = []; const t = new Date(); t.setHours(0, 0, 0, 0); for (let d = days - 1; d >= 0; d--) { const from = addDays(t, -d), to = addDays(t, -d + 1); const s = salesStats(from, to); out.push({ key:dkey(from), label:from.toLocaleDateString('en-AU', {weekday:'short', day:'numeric'}), short:from.toLocaleDateString('en-AU', {day:'numeric', month:'short'}), value:s.revenue, stats:s }); } return out; }
+function topProducts(from, to, limit){ const m = {}; S.invoices.forEach(i => { if (!inRange(i.ts, from, to)) return; i.lines.forEach(l => { const e = m[l.sku] || (m[l.sku] = { sku:l.sku, name:l.name, qty:0, revenue:0, profit:0 }); e.qty += l.qty; e.revenue += l.price * l.qty; e.profit += (l.price / (1 + S.settings.gst / 100) - l.cost) * l.qty; }); }); return Object.values(m).sort((a, b) => b.qty - a.qty).slice(0, limit || 8); }
+function periodRanges(period){ const t = new Date(); t.setHours(0, 0, 0, 0); const tomorrow = addDays(t, 1);
+  if (period === 'day') return { cur:[t, tomorrow], prev:[addDays(t, -1), t], label:'today', prevLabel:'yesterday' };
+  if (period === 'month') return { cur:[addDays(tomorrow, -30), tomorrow], prev:[addDays(tomorrow, -60), addDays(tomorrow, -30)], label:'last 30 days', prevLabel:'the 30 days before' };
+  return { cur:[addDays(tomorrow, -7), tomorrow], prev:[addDays(tomorrow, -14), addDays(tomorrow, -7)], label:'last 7 days', prevLabel:'the week before' }; }
+function cartTotals(){ const c = S.cart; const subtotal = r2(c.lines.reduce((a, l) => a + l.price * l.qty, 0)); const dv = +c.discValue || 0;
+  const discount = c.discType === 'pct' ? r2(subtotal * Math.min(dv, 100) / 100) : c.discType === 'amt' ? Math.min(r2(dv), subtotal) : 0;
+  const total = r2(subtotal - discount); const cost = r2(c.lines.reduce((a, l) => a + l.cost * l.qty, 0)); const gst = gstOf(total);
+  return { subtotal, discount, total, gst, cost, margin:r2(total - gst - cost) }; }

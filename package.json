@@ -1,0 +1,13 @@
+{
+  "name": "amari-store-pos-prototype",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Clickable prototype of the Amari Accessories store system: POS, inventory, returns, customers, reports, roles and activity log.",
+  "scripts": {
+    "build": "cat src/01-head.html src/02-core.html src/03-shell.html src/04-pos.html src/05-inventory.html src/06-admin.html src/07-actions.html > dist-body.html && node scripts/wrap.js",
+    "test": "node tests/flow-test.js"
+  },
+  "devDependencies": {
+    "jsdom": "24.1.3"
+  }
+}
